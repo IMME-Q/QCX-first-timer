@@ -4,9 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>辩论赛专用计时系统</title>
-    <!-- 引入 Tailwind CSS 引擎 (用于样式) -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- 引入 Phosphor Icons (用于精美图标) -->
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
     <style>
         /* 自定义一些动画和基础配置 */
@@ -18,38 +16,34 @@
 </head>
 <body class="bg-slate-950 text-slate-200 h-screen w-screen overflow-hidden select-none">
     
-    <!-- 整个应用的挂载点 -->
     <div id="app" class="h-full w-full"></div>
 
     <script>
         // ==========================================
-        // 1. 全局状态与默认配置 (已清空预设数据)
+        // 1. 全局状态与默认配置
         // ==========================================
         const State = {
-            mode: 'setup', // 当前页面模式：'setup' 或 'timer'
+            mode: 'setup', 
             config: {
-                topic: "", // 预设辩题为空
-                teamAff: "", // 预设正方为空
-                teamNeg: "", // 预设反方为空
+                topic: "", 
+                teamAff: "", 
+                teamNeg: "", 
                 schedule: [
-                    // 提供一个默认环节作为引导，方便用户直接修改
                     { id: 1, title: '环节名称', timeMins: 3, timeSecs: 0, side: 'aff', desc: '补充描述' }
                 ]
             },
-            // 计时器核心状态
             currentStep: 0,
             isRunning: false,
             timeLeft: 0,
             dualTimeAff: 120,
             dualTimeNeg: 120,
             activeDualTimer: null,
-            // 系统状态
             soundEnabled: true,
             warningPlayed: false,
             isFullscreen: false
         };
 
-        let intervalId = null; // 计时器句柄
+        let intervalId = null;
 
         // ==========================================
         // 2. 音效引擎 (Web Audio API)
@@ -65,13 +59,13 @@
                 osc.connect(gain);
                 gain.connect(audioCtx.destination);
                 
-                if (type === 'warning') { // 30秒警告音
+                if (type === 'warning') { 
                     osc.frequency.setValueAtTime(660, audioCtx.currentTime);
                     osc.type = 'sine';
                     gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
                     gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
                     osc.start(); osc.stop(audioCtx.currentTime + 0.5);
-                } else if (type === 'end') { // 时间到提示音
+                } else if (type === 'end') { 
                     osc.frequency.setValueAtTime(880, audioCtx.currentTime);
                     osc.type = 'square';
                     gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
@@ -90,19 +84,33 @@
             return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
         }
 
-        function resetCurrentStep() {
+        // 加载或重置当前环节状态
+        function loadCurrentStep(forceReset = false) {
             if (State.config.schedule.length === 0) return;
             const step = State.config.schedule[State.currentStep];
             State.isRunning = false;
             State.warningPlayed = false;
             
             const totalSecs = step.timeMins * 60 + step.timeSecs;
+            
             if (step.side === 'dual') {
-                State.dualTimeAff = totalSecs;
-                State.dualTimeNeg = totalSecs;
+                if (forceReset || typeof step.savedDualAff === 'undefined') {
+                    State.dualTimeAff = totalSecs;
+                    State.dualTimeNeg = totalSecs;
+                    step.savedDualAff = totalSecs;
+                    step.savedDualNeg = totalSecs;
+                } else {
+                    State.dualTimeAff = step.savedDualAff;
+                    State.dualTimeNeg = step.savedDualNeg;
+                }
                 State.activeDualTimer = null;
             } else {
-                State.timeLeft = totalSecs;
+                if (forceReset || typeof step.savedTime === 'undefined') {
+                    State.timeLeft = totalSecs;
+                    step.savedTime = totalSecs;
+                } else {
+                    State.timeLeft = step.savedTime;
+                }
             }
             if (State.mode === 'timer') renderApp();
         }
@@ -114,7 +122,6 @@
             if (!isDual) {
                 State.isRunning = !State.isRunning;
             } else {
-                // 对辩模式下点击主按钮只能暂停
                 State.isRunning = false;
                 State.activeDualTimer = null;
             }
@@ -134,20 +141,23 @@
             updateTimerUI();
         }
 
-        // 定时器主循环
+        // 定时器主循环 (加入实时记忆状态逻辑)
         function startLoop() {
             if (intervalId) clearInterval(intervalId);
             intervalId = setInterval(() => {
                 if (!State.isRunning) return;
                 
-                const isDual = State.config.schedule[State.currentStep].side === 'dual';
+                const stepInfo = State.config.schedule[State.currentStep];
+                const isDual = stepInfo.side === 'dual';
                 
                 if (!isDual) {
                     if (State.timeLeft <= 1) {
                         State.timeLeft = 0; State.isRunning = false;
+                        stepInfo.savedTime = 0; // 记忆归零
                         if (State.soundEnabled) playTone('end');
                     } else {
                         State.timeLeft--;
+                        stepInfo.savedTime = State.timeLeft; // 实时记忆剩余时间
                         if (State.timeLeft === 30 && !State.warningPlayed) {
                             if (State.soundEnabled) playTone('warning');
                             State.warningPlayed = true;
@@ -157,17 +167,21 @@
                     if (State.activeDualTimer === 'aff') {
                         if (State.dualTimeAff <= 1) {
                             State.dualTimeAff = 0; State.isRunning = false; State.activeDualTimer = null;
+                            stepInfo.savedDualAff = 0; // 记忆归零
                             if (State.soundEnabled) playTone('end');
                         } else {
                             State.dualTimeAff--;
+                            stepInfo.savedDualAff = State.dualTimeAff; // 实时记忆剩余时间
                             if (State.dualTimeAff === 30 && !State.warningPlayed && State.soundEnabled) playTone('warning');
                         }
                     } else if (State.activeDualTimer === 'neg') {
                         if (State.dualTimeNeg <= 1) {
                             State.dualTimeNeg = 0; State.isRunning = false; State.activeDualTimer = null;
+                            stepInfo.savedDualNeg = 0; // 记忆归零
                             if (State.soundEnabled) playTone('end');
                         } else {
                             State.dualTimeNeg--;
+                            stepInfo.savedDualNeg = State.dualTimeNeg; // 实时记忆剩余时间
                             if (State.dualTimeNeg === 30 && !State.warningPlayed && State.soundEnabled) playTone('warning');
                         }
                     }
@@ -185,11 +199,10 @@
                 app.innerHTML = buildSetupHTML();
             } else {
                 app.innerHTML = buildTimerHTML();
-                updateTimerUI(); // 挂载后立即更新动态状态
+                updateTimerUI(); 
             }
         }
 
-        // 构建：设置页面 HTML
         function buildSetupHTML() {
             const scheduleHTML = State.config.schedule.map((step, idx) => `
                 <div class="flex flex-col md:flex-row items-start md:items-center gap-3 bg-slate-950 p-4 rounded-xl border border-slate-800/80 hover:border-slate-700 transition-colors">
@@ -263,7 +276,6 @@
             `;
         }
 
-        // 构建：计时大屏 HTML
         function buildTimerHTML() {
             const stepInfo = State.config.schedule[State.currentStep];
             const isDual = stepInfo.side === 'dual';
@@ -307,7 +319,6 @@
                         <button onclick="gotoSetup()" class="absolute left-6 top-1/2 -translate-y-1/2 p-2 flex items-center gap-2 text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors text-sm">
                             <i class="ph-bold ph-gear text-lg"></i> 返回配置
                         </button>
-                        <!-- max-w-[90%] 确保长辩题不会轻易被隐藏 -->
                         <h1 class="text-xl md:text-2xl font-bold tracking-wider text-slate-100 text-center max-w-[90%] truncate" title="${State.config.topic}">${State.config.topic || '暂无辩题'}</h1>
                         <div class="flex justify-between w-full max-w-4xl mt-3 text-sm md:text-base font-medium">
                             <span class="px-4 py-1 bg-red-950/50 text-red-400 rounded-full border border-red-900/50">${State.config.teamAff || '正方队伍'}</span>
@@ -349,7 +360,7 @@
                             ` : ''}
                             <div class="flex items-center gap-4 md:gap-8 bg-slate-900/80 px-8 py-4 rounded-full border border-slate-800 shadow-xl backdrop-blur-sm mt-auto md:mt-0 mb-6">
                                 <button onclick="gotoStep(${State.currentStep - 1})" ${State.currentStep === 0 ? 'disabled' : ''} class="p-3 text-slate-400 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"><i class="ph-fill ph-skip-back text-2xl"></i></button>
-                                <button onclick="resetCurrentStep()" class="p-3 text-slate-400 hover:text-white transition-colors"><i class="ph-bold ph-arrow-counter-clockwise text-2xl"></i></button>
+                                <button onclick="loadCurrentStep(true)" class="p-3 text-slate-400 hover:text-white transition-colors" title="重置本环节时间"><i class="ph-bold ph-arrow-counter-clockwise text-2xl"></i></button>
                                 <button id="play-btn" onclick="togglePlay()" class="w-16 h-16 md:w-20 md:h-20 flex items-center justify-center rounded-full shadow-lg transition-transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:hover:scale-100 bg-emerald-500 hover:bg-emerald-400 text-slate-900">
                                     <i class="ph-fill ph-play text-3xl ml-1"></i>
                                 </button>
@@ -369,11 +380,9 @@
             const stepInfo = State.config.schedule[State.currentStep];
             const isDual = stepInfo.side === 'dual';
 
-            // 更新音量和全屏图标
             document.getElementById('sound-icon').className = `${State.soundEnabled ? 'ph-bold ph-speaker-high' : 'ph-bold ph-speaker-slash'} text-xl`;
             document.getElementById('fs-icon').className = `${State.isFullscreen ? 'ph-bold ph-corners-in' : 'ph-bold ph-corners-out'} text-xl`;
 
-            // 更新播放按钮状态
             const playBtn = document.getElementById('play-btn');
             if (playBtn) {
                 playBtn.className = `w-16 h-16 md:w-20 md:h-20 flex items-center justify-center rounded-full shadow-lg transition-transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:hover:scale-100 ${State.isRunning ? 'bg-amber-500 hover:bg-amber-400 text-slate-900' : 'bg-emerald-500 hover:bg-emerald-400 text-slate-900'}`;
@@ -382,7 +391,6 @@
             }
 
             if (!isDual) {
-                // 单边计时器更新
                 const isAff = stepInfo.side === 'aff';
                 const total = stepInfo.timeMins * 60 + stepInfo.timeSecs;
                 
@@ -415,7 +423,6 @@
                 pFill.style.width = `${pct}%`;
                 pFill.className = `h-full transition-all duration-1000 ease-linear ${isAff ? 'bg-red-500' : 'bg-blue-500'}`;
             } else {
-                // 对辩计时器更新
                 const affActive = State.activeDualTimer === 'aff';
                 const negActive = State.activeDualTimer === 'neg';
 
@@ -437,19 +444,35 @@
         // 6. 操作事件绑定
         // ==========================================
         function gotoSetup() { State.mode = 'setup'; State.isRunning = false; renderApp(); }
+        
         function startGame() { 
             if (State.config.schedule.length === 0) return alert("请至少添加一个比赛环节！");
-            State.mode = 'timer'; State.currentStep = 0; resetCurrentStep(); // 内部触发 renderApp
+            
+            // 每次从设置页重新启动时，清空之前保存的所有记忆状态
+            State.config.schedule.forEach(step => {
+                delete step.savedTime;
+                delete step.savedDualAff;
+                delete step.savedDualNeg;
+            });
+
+            State.mode = 'timer'; 
+            State.currentStep = 0; 
+            loadCurrentStep(true); 
         }
+        
         function gotoStep(idx) {
             if (idx < 0 || idx >= State.config.schedule.length) return;
-            State.currentStep = idx; resetCurrentStep();
+            State.currentStep = idx; 
+            loadCurrentStep(false); // 传入 false 表示加载记忆数据，不强制重置
         }
+        
         function addStep() {
             State.config.schedule.push({ id: Date.now(), title: '', timeMins: 3, timeSecs: 0, side: 'aff', desc: '' });
             renderApp();
         }
+        
         function removeStep(idx) { State.config.schedule.splice(idx, 1); renderApp(); }
+        
         function moveStep(idx, dir) {
             if (idx + dir < 0 || idx + dir >= State.config.schedule.length) return;
             const temp = State.config.schedule[idx];
@@ -457,9 +480,9 @@
             State.config.schedule[idx + dir] = temp;
             renderApp();
         }
+        
         function toggleSound() { State.soundEnabled = !State.soundEnabled; updateTimerUI(); }
         
-        // 全屏逻辑
         function toggleFullscreen() {
             if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
             else document.exitFullscreen();
